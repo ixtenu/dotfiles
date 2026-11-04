@@ -178,10 +178,6 @@ if vim.fn.executable('git') == 1 then
     table.insert(plugins, 'https://github.com/' .. repo)
   end
 
-  -- general
-  plug('tpope/vim-commentary')
-  plug('editorconfig/editorconfig-vim')
-
   -- project navigation
   plug('ctrlpvim/ctrlp.vim')
   map('n', '<C-p>', ':CtrlP<CR>')
