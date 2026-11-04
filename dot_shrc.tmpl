@@ -122,6 +122,13 @@ if iscmd emacs; then
   alias gec='emacsclient -n'
 fi
 
+if iscmd nvim; then
+  ! iscmd vim && alias vim='nvim'
+  ! iscmd vi && alias vi='nvim'
+elif iscmd vim; then
+  ! iscmd vi && alias vi='vim'
+fi
+
 # Textadept
 if iscmd textadept; then
   alias ta='textadept'
