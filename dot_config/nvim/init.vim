@@ -209,9 +209,6 @@ endfunc
 if s:VimPlugIsInstalled()
   call plug#begin()
 
-  " colorscheme
-  Plug 'jaredgorski/fogbell.vim'
-
   " general
   Plug 'tpope/vim-commentary'
   Plug 'editorconfig/editorconfig-vim'
@@ -284,15 +281,4 @@ if s:VimPlugIsInstalled()
     nmap <F6> :TagbarToggle<CR>
 
   call plug#end()
-endif
-
-if s:VimPlugIsInstalled()
-  " enable colorscheme added via plugin;
-  " this must be done after plug#end() has been called
-  silent! colorscheme fogbell
-else
-  " all the built-in colorschemes are too colorful so compensate by
-  " disabling syntax highlighting
-  colorscheme default
-  syntax off
 endif
