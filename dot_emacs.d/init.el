@@ -517,15 +517,43 @@ With a prefix argument, insert a newline above the current line."
 ;;;; Text Editing (Knuth-Plass fill-paragraph):
 
 ;; Optimal (non-greedy) paragraph filler bound to M-j.
-;; Uses the Knuth-Plass DP algorithm: cost of a non-final line with s spare
-;; columns is s².  The last line is never penalised.
+;;
+;; `my-fill-paragraph-kp' runs the stock `fill-paragraph', so the major mode's
+;; own filling code still decides what the paragraph is and what its fill
+;; prefix is (comments, Markdown block quotes and lists, code blocks, etc.).
+;; While it runs, `fill-region-as-paragraph' -- the function every fill path
+;; ends up calling to break lines -- is replaced by
+;; `my-kp-fill-region-as-paragraph', which picks the line breaks with the
+;; Knuth-Plass DP algorithm: cost of a non-final line with s spare columns is
+;; s².  The last line is never penalised.
+;;
+;; On top of what the major mode knows, list items (`-', `+', `*', `1.',
+;; `1)', `#.'), optionally after a comment or `>' prefix, always start a new
+;; paragraph and get continuation lines aligned with the item text; a `>'
+;; quotation keeps its `>' on every line; and extra indentation after a
+;; comment prefix (e.g. `//   text') is kept on every line.
+;;
 ;; Wide characters (e.g., CJK) count as 2 columns via `string-width'.
 ;; Respects `sentence-end-double-space'.
+
+(require 'cl-lib)
 
 (defconst my-kp-abbreviations
   '("Mr." "Ms." "Mrs." "Dr." "Prof." "St." "vs." "approx."
     "fig." "Fig." "vol." "Vol." "e.g." "i.e." "viz.")
   "English abbreviations ending with `.' that do not end a sentence.")
+
+(defconst my-kp-list-marker-regexp
+  "\\(?:[-+*•]\\|[0-9]\\{1,9\\}[.)]\\|#\\.\\)[ \t]+"
+  "Regexp matching a list item marker and the whitespace after it.")
+
+(defconst my-kp-line-prefix-regexp
+  "\\(?://+!?\\|#+\\|;+\\|--+\\|%+\\|\\*+\\|>\\)"
+  "Regexp matching a comment or quotation token that may precede a list marker.")
+
+(defvar my-kp--user-fill-prefix nil
+  "The `fill-prefix' in effect when `my-fill-paragraph-kp' was invoked.
+When non-empty, the user set it explicitly, and it is used as-is.")
 
 (defun my-kp-sentence-end-p (word)
   "Return non-nil if WORD ends a sentence.
@@ -556,30 +584,32 @@ The vector has length (max 0 (1- (length WORDS)))."
           (setq i (1+ i)))))
     gv))
 
-(defun my-kp-compute-breaks (words widths gaps max-width)
-  "Return optimal line-break positions for WORDS at MAX-WIDTH columns.
-WIDTHS is a vector of per-word column counts (via `string-width').
-GAPS is a vector of inter-word spacings (typically 1 or 2).
+(defun my-kp-compute-breaks (widths gaps first-width rest-width)
+  "Return optimal line-break positions for boxes of WIDTHS columns.
+WIDTHS is a vector of per-box column counts.  GAPS is a vector of
+inter-box spacings (GAPS[k] separates box k from box k+1).  The first
+line may hold FIRST-WIDTH columns and every later line REST-WIDTH.
 Non-final lines are penalised by the square of their slack; the final
-line incurs no penalty.  A word wider than MAX-WIDTH is forced onto its
-own line without penalty.  Returns a sorted list of 0-indexed word
-positions where new lines begin (the break before word 0 is implicit)."
-  (let* ((n    (length words))
+line incurs no penalty.  A box wider than its line is forced onto a line
+of its own without penalty.  Returns a sorted list of 0-indexed box
+positions where new lines begin (the break before box 0 is implicit)."
+  (let* ((n    (length widths))
          (dp   (make-vector (1+ n) most-positive-fixnum))
          (prev (make-vector (1+ n) 0)))
     (aset dp 0 0)
     (let ((i 0))
       (while (< i n)
         (when (< (aref dp i) most-positive-fixnum)
-          (let ((j i) (w 0) (stop nil))
+          (let ((max-width (if (= i 0) first-width rest-width))
+                (j i) (w 0) (stop nil))
             (while (and (< j n) (not stop))
-              ;; Accumulate width: word widths + inter-word gaps.
-              ;; gaps[j-1] is the space between word j-1 and word j.
+              ;; Accumulate width: box widths + inter-box gaps.
+              ;; gaps[j-1] is the space between box j-1 and box j.
               (setq w (if (= j i)
                           (aref widths j)
                         (+ w (aref gaps (1- j)) (aref widths j))))
               (cond
-               ;; Words i..j fit on one line.
+               ;; Boxes i..j fit on one line.
                ((<= w max-width)
                 (let* ((slack   (- max-width w))
                        (penalty (if (= j (1- n)) 0 (* slack slack)))
@@ -588,13 +618,13 @@ positions where new lines begin (the break before word 0 is implicit)."
                     (aset dp (1+ j) cost)
                     (aset prev (1+ j) i)))
                 (setq j (1+ j)))
-               ;; Single word wider than max-width: force it alone.
+               ;; Single box wider than the line: force it alone.
                ((= j i)
                 (when (< (aref dp i) (aref dp (1+ j)))
                   (aset dp (1+ j) (aref dp i))
                   (aset prev (1+ j) i))
                 (setq stop t))
-               ;; Multiple words overflow: stop extending this line.
+               ;; Multiple boxes overflow: stop extending this line.
                (t (setq stop t))))))
         (setq i (1+ i))))
     ;; Trace prev[] backwards to reconstruct line-start positions.
@@ -605,158 +635,235 @@ positions where new lines begin (the break before word 0 is implicit)."
           (setq pos p)))
       breaks)))
 
-(defun my-kp-words-in-region (start end prefix)
-  "Collect words from START..END, stripping PREFIX from each line start."
-  (let ((plen (length prefix)) words)
-    (dolist (line (split-string (buffer-substring-no-properties start end) "\n"))
-      (let* ((stripped (if (and (> plen 0) (string-prefix-p prefix line))
-                           (substring line plen) line))
-             (trimmed  (string-trim stripped)))
-        (unless (string-empty-p trimmed)
-          (dolist (w (split-string trimmed nil t))
-            (push w words)))))
-    (nreverse words)))
+(defun my-kp--string-column (string column)
+  "Return the column reached by inserting STRING at COLUMN.
+Accounts for tabs (via `tab-width') and wide characters."
+  (dotimes (i (length string))
+    (let ((c (aref string i)))
+      (setq column (if (eq c ?\t)
+                       (* (1+ (/ column tab-width)) tab-width)
+                     (+ column (char-width c))))))
+  column)
 
-(defun my-kp-join-lines (words gaps breaks prefix)
-  "Assemble WORDS into newline-separated lines each prefixed with PREFIX.
-GAPS is a vector of inter-word spacings.
-BREAKS is a sorted list of 0-indexed positions where new lines begin."
-  (let* ((wv (vconcat words))
-         (n  (length words))
-         (ss (cons 0 breaks))
-         (es (append breaks (list n)))
-         lines)
-    (while ss
-      (let ((s (pop ss)) (e (pop es)) parts)
-        (let ((k s))
-          (while (< k e)
-            (push (aref wv k) parts)
-            (when (< k (1- e))
-              (push (make-string (aref gaps k) ?\s) parts))
-            (setq k (1+ k))))
-        (push (concat prefix (mapconcat #'identity (nreverse parts) "")) lines)))
-    (mapconcat #'identity (nreverse lines) "\n")))
+(defun my-kp--paragraph-start ()
+  "Return `paragraph-start' extended so that list items start paragraphs.
+A list marker may follow comment or `>' prefix tokens.  In `prog-mode' a
+bare `*' is a block-comment continuation, so a `*' bullet must follow a
+prefix token there."
+  (let* ((pfx   (concat "\\(?:" my-kp-line-prefix-regexp "[ \t]+\\)"))
+         (num   "[0-9]\\{1,9\\}[.)]\\|#\\.")
+         (item  (concat "[ \t]*" pfx "*\\(?:"
+                        (if (derived-mode-p 'prog-mode) "[-+•]" "[-+*•]")
+                        "\\|" num "\\)[ \t]+\\S-")))
+    (concat paragraph-start "\\|" item
+            (when (derived-mode-p 'prog-mode)
+              (concat "\\|[ \t]*" pfx "+\\*[ \t]+\\S-")))))
 
-(defun my-kp-word-offset (wv gaps breaks prefix n)
-  "Return byte offset in `my-kp-join-lines' output just before word N.
-WV is a vector of word strings, GAPS a gap-width vector, BREAKS the
-line-start index list, PREFIX the per-line prefix string.
-Returns the offset past the last character when N >= (length WV)."
-  (let* ((total (length wv))
-         (plen  (length prefix))
-         (ss    (cons 0 breaks))
-         (es    (append breaks (list total)))
-         (offset 0)
-         (word-idx 0)
-         done)
-    (while (and ss (not done))
-      (let ((s (pop ss)) (e (pop es)))
-        (setq offset (+ offset plen))
-        (let ((k s))
-          (while (and (< k e) (not done))
-            (when (= word-idx n) (setq done t))
-            (unless done
-              (setq offset (+ offset (length (aref wv k))))
-              (when (< k (1- e))
-                (setq offset (+ offset (aref gaps k))))
-              (setq word-idx (1+ word-idx))
-              (setq k (1+ k)))))
-        (unless done
-          (when ss (setq offset (+ offset 1))))))  ; newline between lines
-    offset))
+(defun my-kp--fill-prefix-regexp (prefix)
+  "Return the regexp `fill-delete-prefix' uses to recognise PREFIX."
+  (if (and prefix (not (string-match "\\`[ \t]*\\'" prefix)))
+      (concat "[ \t]*\\("
+              (replace-regexp-in-string "[ \t]+" "[ \t]*" (regexp-quote prefix))
+              "\\)?[ \t]*")
+    "[ \t]*"))
 
-(defun my-kp-comment-line-p ()
-  "Return non-nil if this line begins with a comment.
-Checks `comment-start-skip' first, which correctly identifies comment
-openers (e.g. `// ...' or `;; ...') even though `syntax-ppss' at the
-delimiter characters themselves does not yet report being in a comment.
-Falls back to `syntax-ppss' for block-comment continuation lines
-\(e.g. ` * ...') where the first non-whitespace char is already inside
-an open comment and `comment-start-skip' does not match."
+(defun my-kp--words (beg end)
+  "Return a list of (START . END) bounds of the words between BEG and END."
   (save-excursion
-    (beginning-of-line)
-    (skip-chars-forward " \t")
-    (and (not (eolp))
-         (or (and comment-start-skip (looking-at comment-start-skip))
-             (nth 4 (syntax-ppss))))))
+    (goto-char beg)
+    (let (words)
+      (while (progn (skip-chars-forward " \t" end) (< (point) end))
+        (let ((s (point)))
+          (skip-chars-forward "^ \t" end)
+          (push (cons s (point)) words)))
+      (nreverse words))))
 
-(defun my-kp-prog-clamp-bounds (start end)
-  "In `prog-mode', shrink START..END to the contiguous block of lines
-matching point's comment status.  Starts from the line at point and
-expands outward, stopping when the adjacent line no longer matches.
-Returns a (NEW-START . NEW-END) cons.  Outside `prog-mode' returns
-\(START . END)."
-  (if (not (derived-mode-p 'prog-mode))
-      (cons start end)
-    (let ((target (my-kp-comment-line-p)))
-      (cons
-       ;; Walk backward while the previous line also matches.
-       (save-excursion
-         (beginning-of-line)
-         (while (and (> (point) start)
-                     (save-excursion
-                       (forward-line -1)
-                       (eq (my-kp-comment-line-p) target)))
-           (forward-line -1))
-         (line-beginning-position))
-       ;; Walk forward while the next line also matches.
-       (save-excursion
-         (beginning-of-line)
-         (while (and (< (line-end-position) end)
-                     (save-excursion
-                       (forward-line 1)
-                       (eq (my-kp-comment-line-p) target)))
-           (forward-line 1))
-         (line-end-position))))))
+(defun my-kp-fill-region-as-paragraph (orig from to &optional justify
+                                            nosqueeze squeeze-after)
+  "Knuth-Plass replacement for `fill-region-as-paragraph'.
+ORIG is the original `fill-region-as-paragraph'; FROM, TO, JUSTIFY,
+NOSQUEEZE and SQUEEZE-AFTER are as for it.  ORIG is first run with an
+unbounded fill column, which joins the paragraph into one line with all
+the usual prefix handling and returns the fill prefix; the line is then
+re-spaced, broken with `my-kp-compute-breaks', and justified.  Point is
+left at the beginning of the line following the paragraph, and the fill
+prefix used is returned, just like ORIG."
+  (let ((how (save-excursion
+               (goto-char (min from to))
+               (skip-chars-forward " \t\n" (max from to))
+               (and (< (point) (max from to)) ; else no text to fill
+                    (let ((j (or justify (current-justification))))
+                      (if (eq j t) (current-justification) j))))))
+    (if (or nosqueeze (memq how '(nil center right)))
+        ;; Not something Knuth-Plass helps with: fill the stock way.
+        (funcall orig from to justify nosqueeze squeeze-after)
+      (let* ((beg (copy-marker (min from to)))
+             (sq  (and squeeze-after (copy-marker squeeze-after)))
+             (pfx (let ((fill-column most-positive-fixnum))
+                    (funcall orig beg (max from to) 'left nil sq)))
+             (adaptive (and adaptive-fill-mode
+                            (member my-kp--user-fill-prefix '(nil ""))))
+             bol eol ts lead cont)
+        ;; Locate the joined line just as ORIG did, and the end of the
+        ;; part of it that ORIG treated as the fill prefix.
+        (goto-char beg)
+        (skip-chars-forward " \t\n")
+        (setq bol (line-beginning-position)
+              eol (copy-marker (line-end-position)))
+        (goto-char (max bol beg))
+        (when (looking-at (my-kp--fill-prefix-regexp pfx))
+          (goto-char (match-end 0)))
+        (setq lead (and adaptive
+                        (= (max bol beg) bol)
+                        (or (null sq) (<= sq (point)))
+                        (buffer-substring-no-properties bol (point))))
+        (when (and sq (< (point) sq))
+          (goto-char (min sq eol)))
+        ;; Work out the prefix for continuation lines.
+        (setq cont pfx)
+        (when lead
+          (let (quoted)
+            ;; If ORIG found no textual prefix (as for a one-line paragraph
+            ;; whose prefix it couldn't vouch for), look for comment or `>'
+            ;; tokens before a list marker, or for a `>' quotation.
+            (when (string-match-p "\\`[ \t]*\\'" (or pfx ""))
+              (cond
+               ((looking-at (concat "\\(\\(?:" my-kp-line-prefix-regexp
+                                    "[ \t]+\\)+\\)" my-kp-list-marker-regexp))
+                (goto-char (match-end 1)))
+               ((looking-at "\\(?:>[ \t]*\\)+")
+                (setq quoted t)
+                (goto-char (match-end 0)))))
+            (cond
+             ;; List item: align continuation lines with the item text.
+             ((and (looking-at my-kp-list-marker-regexp)
+                   (< (match-end 0) eol))
+              (let ((lead-col (current-column)))
+                (goto-char (match-end 0))
+                (setq cont (concat (buffer-substring-no-properties
+                                    bol (match-beginning 0))
+                                   (make-string (- (current-column) lead-col)
+                                                ?\s)))))
+             ;; A `>' quotation, or a prefix with extra indentation after
+             ;; it: repeat what the first line has.
+             ((or quoted
+                  (and (string-match-p "[^ \t]" (or pfx ""))
+                       (string-match-p "[^ \t]" lead)))
+              (setq cont (buffer-substring-no-properties bol (point)))))))
+        (setq ts (point))
+        (let* ((fill-prefix cont)
+               (fc (current-fill-column))
+               (first-w (- fc (current-column)))
+               ;; Where `fill-newline' will leave continuation lines.
+               (rest-w (- fc (cond
+                              (cont (my-kp--string-column
+                                     cont (current-left-margin)))
+                              (fill-indent-according-to-mode
+                               (save-excursion (goto-char bol)
+                                               (current-indentation)))
+                              (t (current-left-margin)))))
+               (words (vconcat (my-kp--words ts eol)))
+               (gaps (my-kp-compute-gaps
+                      (mapcar (lambda (w) (buffer-substring-no-properties
+                                           (car w) (cdr w)))
+                              words))))
+          ;; Re-space the line, working backwards so that earlier word
+          ;; positions stay valid.
+          (let ((k (1- (length words))))
+            (while (> k 0)
+              (let ((e (cdr (aref words (1- k))))
+                    (s (car (aref words k)))
+                    (g (aref gaps (1- k))))
+                (unless (equal (buffer-substring-no-properties e s)
+                               (make-string g ?\s))
+                  (goto-char e)
+                  (delete-region e s)
+                  (insert-and-inherit (make-string g ?\s))))
+              (setq k (1- k))))
+          (setq words (my-kp--words ts eol))
+          (when words
+            ;; Glue words together wherever `fill-nobreak-p' forbids a
+            ;; break, giving the boxes that the DP lays out.
+            (let (boxes widths bgaps)
+              (dolist (w words)
+                (if (and boxes
+                         (save-excursion (goto-char (car w)) (fill-nobreak-p)))
+                    (setcdr (car boxes) (cdr w))
+                  (push (cons (car w) (cdr w)) boxes)))
+              (setq boxes (nreverse boxes))
+              (setq widths (vconcat
+                            (mapcar (lambda (b) (string-width
+                                                 (buffer-substring-no-properties
+                                                  (car b) (cdr b))))
+                                    boxes)))
+              (setq bgaps (vconcat
+                           (cl-loop for (a b) on boxes while b
+                                    collect (- (car b) (cdr a)))))
+              (let ((breaks (my-kp-compute-breaks
+                             widths bgaps (max 1 first-w) (max 1 rest-w)))
+                    (starts (vconcat (mapcar #'car boxes))))
+                ;; Break the line, again from the end backwards.
+                (dolist (b (reverse breaks))
+                  (goto-char (aref starts b))
+                  (fill-newline)))))
+          ;; Justify, as `fill-region-as-paragraph' would.
+          (unless (memq how '(left none))
+            (goto-char bol)
+            (while (< (line-end-position) eol)
+              (justify-current-line how nil t)
+              (forward-line 1))
+            (justify-current-line how t t))
+          ;; Leave point after the final newline.
+          (goto-char eol)
+          (unless (eobp) (forward-char 1))
+          (set-marker beg nil)
+          (set-marker eol nil)
+          (when sq (set-marker sq nil))
+          cont)))))
 
-(defun my-fill-paragraph-kp (&optional _justify)
+(defun my-fill-paragraph-kp (&optional justify region)
   "Fill the paragraph at point using the Knuth-Plass algorithm.
-Unlike \\[fill-paragraph] (greedy), this minimises total squared slack
-across all non-final lines.  The last line is never penalised for being
-short.  Wide characters (CJK etc.) count as 2 columns via `string-width'.
-Respects `sentence-end-double-space'.  In `prog-mode', comment lines and
-code lines are never merged.
+This is `fill-paragraph' (see there for JUSTIFY and REGION), with the
+same paragraph and fill-prefix handling, but instead of breaking lines
+greedily it minimises total squared slack across all non-final lines.
+The last line is never penalised for being short.
+
+In addition, list items start a paragraph even in modes that don't know
+about lists, and their continuation lines are aligned with the item text;
+this also works inside comments and `>' quotations.
+
+Wide characters (CJK etc.) count as 2 columns via `string-width'.
+Respects `sentence-end-double-space'.
 
 Bound to \\[my-fill-paragraph-kp]."
-  (interactive "P")
-  (let* ((orig      (point))
-         (raw-start (save-excursion
-                      (backward-paragraph 1)
-                      (skip-chars-forward " \t\n")
-                      (line-beginning-position)))
-         (raw-end   (save-excursion
-                      (forward-paragraph 1)
-                      (skip-chars-backward " \t\n")
-                      (point)))
-         (bounds    (my-kp-prog-clamp-bounds raw-start raw-end))
-         (start     (car bounds))
-         (end       (cdr bounds))
-         (prefix    (or fill-prefix
-                        (and adaptive-fill-mode
-                             (let ((p (fill-context-prefix start end)))
-                               (and (stringp p) p)))
-                        ""))
-         (max-w     (max 1 (- fill-column (string-width prefix))))
-         (words     (my-kp-words-in-region start end prefix)))
-    (when words
-      (let* ((widths (vconcat (mapcar #'string-width words)))
-             (gaps   (my-kp-compute-gaps words))
-             (breaks (my-kp-compute-breaks words widths gaps max-w))
-             (text   (my-kp-join-lines words gaps breaks prefix))
-             (in-par (and (>= orig start) (<= orig end)))
-             (n-bef  (when in-par
-                       (length (my-kp-words-in-region start orig prefix)))))
-        (if in-par
-            (progn
-              (goto-char start)
-              (delete-region start end)
-              (insert text)
-              (goto-char (+ start (my-kp-word-offset
-                                   (vconcat words) gaps breaks prefix n-bef))))
-          (save-excursion
-            (goto-char start)
-            (delete-region start end)
-            (insert text)))))))
+  (interactive (progn
+                 (barf-if-buffer-read-only)
+                 (list (and current-prefix-arg 'full) t)))
+  (let* ((prog (derived-mode-p 'prog-mode))
+         (orig (symbol-function 'fill-region-as-paragraph))
+         (my-kp--user-fill-prefix fill-prefix)
+         (paragraph-start (my-kp--paragraph-start))
+         ;; Some modes (e.g. `go-mode') bind `fill-prefix' to the comment
+         ;; prefix, which makes `forward-paragraph' ignore `paragraph-start'
+         ;; and hence run list items together.
+         (paragraph-ignore-fill-prefix (or prog paragraph-ignore-fill-prefix)))
+    ;; In code, `fill-paragraph' would happily merge code lines and the
+    ;; comments next to them; like `prog-fill-reindent-defun', only fill
+    ;; inside a comment or string.
+    (when (and prog
+               (not (and region (use-region-p)))
+               (not (nth 8 (syntax-ppss)))
+               (not (and comment-start-skip
+                         (save-excursion
+                           (re-search-forward
+                            (concat "\\=[ \t]*\\(?:" comment-start-skip "\\)")
+                            (line-end-position) t)))))
+      (user-error "Not in a comment or string"))
+    (cl-letf (((symbol-function 'fill-region-as-paragraph)
+               (lambda (from to &optional justify nosqueeze squeeze-after)
+                 (my-kp-fill-region-as-paragraph
+                  orig from to justify nosqueeze squeeze-after))))
+      (fill-paragraph justify region))))
 
 (global-set-key (kbd "M-j") #'my-fill-paragraph-kp)
 
