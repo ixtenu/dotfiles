@@ -898,6 +898,7 @@ Guarded on `obsidian-mode' because minor mode hooks also run on exit."
     :bind ("C-c C-'" . claude-code-ide-menu)
     :init
     (setq claude-code-ide-terminal-backend 'eat)
+    (setq claude-code-ide-show-backend-recommendation nil)
     :config
     (claude-code-ide-emacs-tools-setup)))
 
