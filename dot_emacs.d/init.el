@@ -367,7 +367,6 @@ exists and is not already present."
    ("C-c I" . #'crux-find-user-init-file) ; Open init.el
    ("C-c P" . #'crux-kill-buffer-truename) ; Copy path to visited file
    ("C-c k" . #'crux-kill-other-buffers) ; Kill all buffers except current
-   ("C-c t" . #'crux-visit-term-buffer) ; Open ansi-term
    ("C-c d" . #'crux-duplicate-current-line-or-region)))
 
 (defun my-close-all-buffers ()
@@ -404,6 +403,14 @@ instead of replacing the text in region."
 
 (global-set-key (kbd "C-c \\") #'my-generalized-shell-command)
 (global-set-key (kbd "C-|") #'my-generalized-shell-command)
+
+;; Terminal emulator powered by libghostty.  `C-c t' visits the terminal,
+;; creating it if needed; with a prefix argument it creates another one.
+(use-package ghostel
+  ;; On NixOS, Emacs comes with ghostel (emacsPackages.ghostel), so tell
+  ;; straight it is built in; elsewhere, straight installs it from MELPA.
+  :straight `(ghostel :type ,(if (locate-library "ghostel") 'built-in 'git))
+  :bind ("C-c t" . ghostel))
 
 ;;;; Git:
 
@@ -994,18 +1001,13 @@ Guarded on `obsidian-mode' because minor mode hooks also run on exit."
   (define-key eglot-mode-map (kbd "C-c <f2>") #'eglot-rename))
 
 ;; Only configure the Claude Code IDE integration when the `claude' CLI is
-;; available.  Uses the `eat' terminal backend rather than `vterm': `eat' is a
-;; pure-Elisp terminal emulator, so it avoids the native libvterm compilation
-;; that is awkward on NixOS.
+;; available.
 (when (executable-find "claude")
-  (use-package eat
-    :commands eat)
   (use-package claude-code-ide
     :straight (:type git :host github :repo "manzaltu/claude-code-ide.el")
     :bind ("C-c C-'" . claude-code-ide-menu)
     :init
-    (setq claude-code-ide-terminal-backend 'eat)
-    (setq claude-code-ide-show-backend-recommendation nil)
+    (setq claude-code-ide-terminal-backend 'ghostel)
     :config
     (claude-code-ide-emacs-tools-setup)))
 
