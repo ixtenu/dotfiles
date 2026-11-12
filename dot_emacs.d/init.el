@@ -1011,6 +1011,41 @@ Guarded on `obsidian-mode' because minor mode hooks also run on exit."
     :config
     (claude-code-ide-emacs-tools-setup)))
 
+;;;; Programming (Tree-sitter):
+
+;; Only switch to a *-ts-mode when its grammar is available.
+(defun my-treesit-p (lang)
+  "Return non-nil if the tree-sitter grammar for LANG can be loaded."
+  (and (treesit-available-p) (treesit-language-available-p lang)))
+
+;; Languages that have a classic major mode: remap it to the ts-mode.
+;; Deliberately omitted:
+;; - c-mode -> c-ts-mode: the C setup below was written for the classic C mode
+;; - sh-mode -> bash-ts-mode: the latter assumes Bash
+;; - markdown-mode -> markdown-ts-mode: requires Emacs 31+ and possibly incompatible with obsidian.el
+;; - rust-mode -> rust-ts-mode: done via rust-mode-treesitter-derive
+(dolist (m '((python     python-mode     python-ts-mode)
+             (javascript js-mode         js-ts-mode)
+             (javascript javascript-mode js-ts-mode) ; alias in `auto-mode-alist'
+             (json       js-json-mode    json-ts-mode)
+             (css        css-mode        css-ts-mode)
+             (toml       conf-toml-mode  toml-ts-mode)
+             (go         go-mode         go-ts-mode)
+             (lua        lua-mode        lua-ts-mode)))
+  (when (my-treesit-p (nth 0 m))
+    (add-to-list 'major-mode-remap-alist (cons (nth 1 m) (nth 2 m)))))
+
+;; Languages with only a ts-mode: these register themselves in
+;; `auto-mode-alist' only once their library is loaded, so do it up front.
+(dolist (m '((yaml       "\\.ya?ml\\'"                            yaml-ts-mode)
+             (dockerfile "\\(?:Docker\\|Container\\)file\\'"      dockerfile-ts-mode)
+             (cmake      "\\(?:CMakeLists\\.txt\\|\\.cmake\\)\\'" cmake-ts-mode)
+             (typescript "\\.ts\\'"                               typescript-ts-mode)
+             (tsx        "\\.tsx\\'"                              tsx-ts-mode)
+             (gomod      "/go\\.mod\\'"                           go-mod-ts-mode)))
+  (when (my-treesit-p (nth 0 m))
+    (add-to-list 'auto-mode-alist (cons (nth 1 m) (nth 2 m)))))
+
 ;;;; Programming (Tags):
 
 ;; Projectile dropped its tags support in v3.4.0, so `my-regenerate-tags' below
@@ -1405,6 +1440,9 @@ Projects without a tags file are untouched; create one with
 (use-package rust-mode
   :mode "\\.rs\\'"
   :init
+  ;; Derive from `rust-ts-mode' (keeping rust-mode's rustfmt support) when the
+  ;; grammar is available.  Must be set before rust-mode is loaded.
+  (setq rust-mode-treesitter-derive (my-treesit-p 'rust))
   (when (executable-find "rustfmt")
     (setq rust-format-on-save t)))
 
