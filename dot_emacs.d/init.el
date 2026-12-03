@@ -146,8 +146,11 @@ exists and is not already present."
 
 (setq inhibit-startup-screen t)
 
-(tool-bar-mode 0)
-(scroll-bar-mode 0)
+;; These are undefined in builds without GUI support (e.g., Nixpkgs `emacs-nox').
+(when (fboundp 'tool-bar-mode)
+  (tool-bar-mode 0))
+(when (fboundp 'scroll-bar-mode)
+  (scroll-bar-mode 0))
 
 ;; Disable the menu bar by default but make it easy to enable.
 (menu-bar-mode 0)
