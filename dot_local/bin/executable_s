@@ -7,7 +7,7 @@ if command -v rg >/dev/null 2>&1; then
 elif command -v ag >/dev/null 2>&1; then
   ag --nocolor --noheading --nobreak "$@"
 else
-  no9 grep -Rn "$@"
+  grep -Rn "$@"
 fi
 
 if [ $? -ne 0 ]; then
