@@ -1,0 +1,41 @@
+#!/usr/bin/env sh
+# Gamgee <https://github.com/ixtenu/gamgee> helper script to jump to a tag.
+
+# Gamgee defines "$samword" to the selection or word surrounding the cursor.
+[ -n "$samword" ] || exit 0
+
+set -euo pipefail
+
+if ! command -v readtags >/dev/null 2>&1; then
+  echo "?tag: no readtags in PATH" 1>&2
+  exit 1
+fi
+
+dir=$PWD
+while [ ! -f "$dir/tags" ] && [ "$dir" != "/" ]; do
+  dir=$(dirname "$dir")
+done
+if [ ! -f "$dir/tags" ]; then
+  echo "?tag: no tags file found" 1>&2
+  exit 1
+fi
+
+# `tag` is a wrapper script which converts readtags(1) output to one or more
+# lines of file:line output.  See:
+# <https://github.com/ixtenu/dotfiles/blob/master/dot_local/bin/executable_tag>
+hits="$(tag "$samword")"
+
+case "$hits" in
+"")
+  echo "?tag: not found: $samword" 1>&2
+  ;;
+*"
+"*)
+  # Multiple results: print them to the command window.
+  printf '%s\n' "$hits"
+  ;;
+*)
+  # Single result: jump to it.
+  gamgee -B -q "$hits"
+  ;;
+esac
