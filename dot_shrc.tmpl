@@ -59,8 +59,13 @@ if iscmd vise; then
 fi
 {{- end }}
 
-export EDITOR='dte'
-export VISUAL='dte'
+if [ -n "$DISPLAY" ]; then
+  export EDITOR='gamgee -E'
+  export GPG_EDITOR='gamgee -o norescue'
+else
+  EDITOR=vis
+fi
+export VISUAL="$EDITOR"
 
 # Short-hand for the default editor
 [ -n "$VISUAL" ] && alias e="$VISUAL"
@@ -122,6 +127,7 @@ if iscmd emacs; then
   alias gec='emacsclient -n'
 fi
 
+# Vim/Neovim
 if iscmd nvim; then
   ! iscmd vim && alias vim='nvim'
   ! iscmd vi && alias vi='nvim'
@@ -185,6 +191,15 @@ fi
 if iscmd godit; then
   alias godit='ec-wrapper godit'
   alias gd='godit'
+fi
+
+# Gamgee
+if iscmd gamgee; then
+  if [ -n "$DISPLAY" ]; then
+    alias gg=gamgee
+  else
+    alias gg='gamgee -d'
+  fi
 fi
 
 # work around https://github.com/martanne/vis/issues/1252
