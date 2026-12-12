@@ -38,14 +38,17 @@ border = "#aaaaaa"
 "C-g" = "search"
 "C-d" = "del"
 "C-i" = "tab"
-"A-q" = { send = "q" } # quit editor
-"A-x" = { send = "X/^'/ w\nq" } # save all and quit editor
-"C-S-s" = { send = "X/^'/ w" } # save all
-"A-w" = { cmd = "D" } # close file
+"C-Left" = "wordleft"
+"C-Right" = "wordright"
+"C-Delete" = "delwordfwd"
 "C-Home" = { cmd = "0" } # top of file
 "C-End" = { cmd = "$" } # bottom of file
 "C-Up" = { cmd = "?^$?" } # previous blank line
 "C-Down" = { cmd = "/^$/" } # next blank line
+"A-q" = { send = "q" } # quit editor
+"A-x" = { send = "X/^'/ w\nq" } # save all and quit editor
+"C-S-s" = { send = "X/^'/ w" } # save all
+"A-w" = { cmd = "D" } # close file
 "C-=" = { send = "=" } # show position
 "C-m" = { cmd = "-+ > expand | wc -m | awk '{print $1 - 1}'" } # line length
 "A-m" = { cmd = "> expand | wc -m" } # selection length
