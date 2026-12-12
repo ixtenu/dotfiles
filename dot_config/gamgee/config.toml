@@ -52,7 +52,7 @@ border = "#aaaaaa"
 "C-=" = { send = "=" } # show position
 "C-m" = { cmd = "-+ > expand | wc -m | awk '{print $1 - 1}'" } # line length
 "A-m" = { cmd = "> expand | wc -m" } # selection length
-"A-j" = { cmd = "?^$?+/./,/^$/ |fp\n+\n?$" } # fill paragraph (current)
+"A-j" = { cmd = ".-0+0+#0-/^.+(\\n.+)*\\n?/-#0// |fp\n+\n?$" } # fill paragraph (current)
 "A-f" = { cmd = "|fp" } # fill paragraph (selection)
 "A-u" = { cmd = "|tr '[:lower:]' '[:upper:]'" } # selection to uppercase
 "A-l" = { cmd = "|tr '[:upper:]' '[:lower:]'" } # selection to lowercase
