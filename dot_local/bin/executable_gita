@@ -1,9 +1,12 @@
 #!/usr/bin/env sh
 # alias for git add
 
-# within Acme, if run without arguments, save and add current window
-if [ $# -eq 0 -a "$samfile" != "" ]; then
-  echo put | 9p write acme/$winid/ctl
+# If run from within Acme or Gamgee without arguments, add the current file.
+if [ $# -eq 0 ] && [ -n "$samfile" ]; then
+  if command -v 9p >/dev/null 2>&1; then
+    # Within Acme, save before adding the file.
+    echo put | 9p write acme/$winid/ctl
+  fi
   git add "$samfile"
   exit 0
 fi
