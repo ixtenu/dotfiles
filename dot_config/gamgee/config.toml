@@ -59,7 +59,7 @@ border = "#aaaaaa"
 "A-k" = { cmd = ".,/$/d" } # kill to end of line
 "A-." = { cmd = "!gamgee-tag" } # jump to tag
 "A-!" = { send = "!mktag" } # refresh tags
-"A-r" = { cmd = '!rg --vimgrep -F -- "$samword"' } # search $PWD
+"A-r" = { cmd = '![ -n "$samword" ] && rg --vimgrep -F -- "$samword"' } # search $PWD
 "F3" = "look"
 "F4" = "search"
 "F5" = { cmd = "C" } # reload this configuration file
