@@ -192,13 +192,7 @@ if iscmd godit; then
 fi
 
 # Gamgee
-if iscmd gamgee; then
-  if [ -n "$DISPLAY" ]; then
-    alias gg=gamgee
-  else
-    alias gg='gamgee -d'
-  fi
-fi
+iscmd gamgee && alias gg=gamgee
 
 # work around https://github.com/martanne/vis/issues/1252
 if [ "$TERM" = "foot" ]; then
