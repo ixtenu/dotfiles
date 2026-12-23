@@ -20,12 +20,20 @@ family = "MartianMono, Cascadia Mono, Hack"
 #family = "MartianMono"
 #family = "Roboto Mono"
 #family = "Sudo Var"
+#family = "Go"
 size = 12
 
 [colors]
 foreground = "#fcfcfc"
 background = ["#2b2b2b"]
 border = "#aaaaaa"
+
+[colors.command]
+background = "#444444"
+
+[colors.menu]
+foreground = "#000000"
+background = "#aaaaaa"
 
 [keys]
 "C-p" = "lineup"
@@ -36,7 +44,7 @@ border = "#aaaaaa"
 "A-p" = "scrollupline"
 "C-l" = "look"
 "C-g" = "search"
-"C-d" = "del"
+"A-d" = "del"
 "C-i" = "tab"
 "C-Left" = "wordleft"
 "C-Right" = "wordright"
@@ -60,8 +68,8 @@ border = "#aaaaaa"
 "A-." = { cmd = "!gamgee-tag" } # jump to tag
 "A-!" = { send = "!mktag" } # refresh tags
 "A-r" = { cmd = '![ -n "$samword" ] && rg --vimgrep -F -- "$samword"' } # search $PWD
-"F3" = "look"
-"F4" = "search"
+"F4" = "look"
+"S-F4" = "search"
 "F5" = { cmd = "C" } # reload this configuration file
 "F9" = { cmd = "|sort" } # sort selected lines
 
