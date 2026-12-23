@@ -59,11 +59,9 @@ if iscmd vise; then
 fi
 {{- end }}
 
-if [ -n "$DISPLAY" ]; then
+if iscmd gamgee; then
   export EDITOR='gamgee -E'
   export GPG_EDITOR='gamgee -o norescue'
-else
-  EDITOR=vis
 fi
 export VISUAL="$EDITOR"
 
