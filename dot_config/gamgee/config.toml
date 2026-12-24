@@ -12,7 +12,8 @@ finalnl = true
 focus_follows_mouse = true
 
 [font]
-family = "MartianMono, Cascadia Mono, Hack"
+family = "Cascadia Mono, Hack, Menlo"
+#family = "MartianMono"
 #family = "Cascadia Mono"
 #family = "Fixedsys Excelsior 3.01"
 #family = "Hack"
@@ -53,10 +54,12 @@ background = "#aaaaaa"
 "C-End" = { cmd = "$" } # bottom of file
 "C-Up" = { cmd = "?^$?" } # previous blank line
 "C-Down" = { cmd = "/^$/" } # next blank line
+"A-z" = "suspend" # SIGTSTP (ignored in GUI mode)
 "A-q" = { send = "q" } # quit editor
 "A-x" = { send = "X/^'/ w\nq" } # save all and quit editor
 "C-S-s" = { send = "X/^'/ w" } # save all
 "A-w" = { cmd = "D" } # close file
+"C-t" = { cmd = "W" } # open terminal
 "C-=" = { send = "=" } # show position
 "C-m" = { cmd = "-+ > expand | wc -m | awk '{print $1 - 1}'" } # line length
 "A-m" = { cmd = "> expand | wc -m" } # selection length
@@ -67,7 +70,9 @@ background = "#aaaaaa"
 "A-k" = { cmd = ".,/$/d" } # kill to end of line
 "A-." = { cmd = "!gamgee-tag" } # jump to tag
 "A-!" = { send = "!mktag" } # refresh tags
-"A-r" = { cmd = '![ -n "$samword" ] && rg --vimgrep -F -- "$samword"' } # search $PWD
+"C-r" = { cmd = '!gamgee-search' } # search $PWD
+"A-r" = { cmd = 'W gamgee-search' } # search $PWD (new window)
+"F1" = { cmd = 'W man gamgee' } # help
 "F4" = "look"
 "S-F4" = "search"
 "F5" = { cmd = "C" } # reload this configuration file
