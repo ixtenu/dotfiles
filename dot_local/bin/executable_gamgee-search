@@ -1,0 +1,14 @@
+#/usr/bin/env sh
+# Gamgee <https://github.com/ixtenu/gamgee> helper script to search.
+
+# Gamgee defines "$samword" to the selection or word surrounding the cursor.
+[ -n "$samword" ] || exit 0
+
+set -euo pipefail
+
+if ! command -v rg >/dev/null 2>&1; then
+  echo "?search: no rg in PATH" 1>&2
+  exit 1
+fi
+
+rg --vimgrep -F -- "$samword"
