@@ -1,32 +1,214 @@
 #!/usr/bin/env sh
 # add one level of indentation
-set -u
+set -eu
 
 usage() {
-  echo "usage: $0 [-e] [-E n]" 1>&$1
-  echo "Add indentation (by default a tab) to stdin.  With -e, indent with four spaces;" 1>&$1
-  echo "with -En, indent with n spaces." 1>&$1
+  echo "usage: $0 [-t | -s | -e | -E n]" 1>&$1
+  echo "Add one level of indentation to non-blank lines on stdin.  By default," 1>&$1
+  echo "autodetect tabs or space width from the input (falling back to a tab)." 1>&$1
+  echo "  -t    indent with a tab" 1>&$1
+  echo "  -s    indent with spaces (autodetect width, default 4)" 1>&$1
+  echo "  -e    indent with four spaces" 1>&$1
+  echo "  -E n  indent with n spaces" 1>&$1
   exit $(($1 - 1))
 }
 
-ichars='	' # tab character
-while getopts heE: name; do
+mode=auto
+width=0
+while getopts htseE: name; do
   case $name in
-  e) ichars='    ';; # four spaces
+  t) mode=tab; width=0 ;;
+  s) mode=space; width=0 ;;
+  e) mode=fixed; width=4 ;;
   E)
-    ichars=
-    for i in $(seq 1 $OPTARG); do
-      ichars="${ichars} "
-    done;;
-  h) usage 1;;
-  ?) usage 2;;
+    case $OPTARG in
+    ""|*[!0-9]*)
+      echo "$0: invalid indentation width: $OPTARG" 1>&2
+      usage 2
+      ;;
+    esac
+    if [ "$OPTARG" -le 0 ]; then
+      echo "$0: indentation width must be positive: $OPTARG" 1>&2
+      usage 2
+    fi
+    mode=fixed
+    width=$OPTARG
+    ;;
+  h) usage 1 ;;
+  ?) usage 2 ;;
   esac
 done
 shift $(($OPTIND - 1))
 
 if [ $# -ne 0 ]; then
-  echo "$0: unexpected arguments: $@" 1>&2
+  echo "$0: unexpected arguments: $*" 1>&2
   usage 2
 fi
 
-sed "s/^/$ichars/"
+# Append a trailing sentinel byte so AWK can preserve whether stdin ended with
+# a newline in a POSIX-portable way.
+{ cat && printf 'X'; } | awk -v mode="$mode" -v width="$width" '
+function spaces(k,    s, idx) {
+  s = ""
+  for (idx = 1; idx <= k; idx++)
+    s = s " "
+  return s
+}
+
+function detect_indent(buf, count, det_mode,    idx, s, lead, rest,
+                       c_comment_col, tab_lines, space_lines, has_prev, prev,
+                       diff, w, div_count, votes, best_w, best_votes,
+                       best_div, order, norder, k) {
+  tab_lines = 0
+  space_lines = 0
+  has_prev = 0
+  prev = 0
+  c_comment_col = -1
+
+  for (w = 2; w <= 8; w++) {
+    votes[w] = 0
+    div_count[w] = 0
+  }
+
+  for (idx = 1; idx <= count; idx++) {
+    s = buf[idx]
+    sub(/\r$/, "", s)
+
+    # Ignore blank and whitespace-only lines.
+    if (s ~ /^[ \t]*$/)
+      continue
+
+    if (substr(s, 1, 1) == "\t") {
+      tab_lines++
+      has_prev = 0
+      c_comment_col = -1
+      continue
+    }
+
+    match(s, /^ */)
+    lead = RLENGTH
+    rest = substr(s, lead + 1)
+
+    # Ignore mixed leading spaces followed by a tab.
+    if (substr(rest, 1, 1) == "\t") {
+      has_prev = 0
+      c_comment_col = -1
+      continue
+    }
+
+    # Ignore C-style block comment continuation lines (" * ..." / " */")
+    # aligned one column after an opening "/*".
+    if (c_comment_col >= 0) {
+      if (lead == c_comment_col + 1 && substr(rest, 1, 1) == "*") {
+        if (index(rest, "*/") > 0)
+          c_comment_col = -1
+        continue
+      }
+      c_comment_col = -1
+    }
+    if (length(rest) >= 2 && substr(rest, 1, 2) == "/*" && index(rest, "*/") == 0)
+      c_comment_col = lead
+
+    if (lead >= 2) {
+      space_lines++
+      for (w = 2; w <= 8; w++) {
+        if (lead % w == 0)
+          div_count[w]++
+      }
+    }
+
+    if (has_prev) {
+      diff = (lead > prev) ? (lead - prev) : (prev - lead)
+      if (diff >= 2 && diff <= 8 && prev % diff == 0 && lead % diff == 0)
+        votes[diff]++
+    }
+    prev = lead
+    has_prev = 1
+  }
+
+  if (det_mode == "auto") {
+    if (tab_lines == 0 && space_lines == 0)
+      return "\t"
+    if (tab_lines >= space_lines)
+      return "\t"
+  } else if (det_mode == "space") {
+    if (space_lines == 0)
+      return spaces(4)
+  }
+
+  # Phase 1: prefer the width with the most aligned indent transitions.
+  norder = split("4 2 3 8 6 5 7", order, " ")
+  best_w = 0
+  best_votes = 0
+  best_div = -1
+  for (k = 1; k <= norder; k++) {
+    w = order[k] + 0
+    if (votes[w] > best_votes ||
+        (votes[w] > 0 && votes[w] == best_votes && div_count[w] > best_div)) {
+      best_w = w
+      best_votes = votes[w]
+      best_div = div_count[w]
+    }
+  }
+  if (best_w > 0)
+    return spaces(best_w)
+
+  # Phase 2: no aligned transitions (e.g. constant-indent selection);
+  # pick the standard width that divides the most indented lines.
+  norder = split("4 2 3", order, " ")
+  best_w = 0
+  best_div = 0
+  for (k = 1; k <= norder; k++) {
+    w = order[k] + 0
+    if (div_count[w] > best_div) {
+      best_w = w
+      best_div = div_count[w]
+    }
+  }
+  if (best_w > 0)
+    return spaces(best_w)
+
+  return spaces(4)
+}
+
+BEGIN {
+  n = 0
+}
+
+{
+  lines[++n] = $0
+}
+
+END {
+  if (n == 0)
+    exit
+
+  if (lines[n] == "X") {
+    n--
+    trailing_nl = 1
+  } else {
+    lines[n] = substr(lines[n], 1, length(lines[n]) - 1)
+    trailing_nl = 0
+  }
+
+  if (n == 0)
+    exit
+
+  if (mode == "tab")
+    prefix = "\t"
+  else if (mode == "fixed")
+    prefix = spaces(width + 0)
+  else
+    prefix = detect_indent(lines, n, mode)
+
+  for (i = 1; i <= n; i++) {
+    out = lines[i]
+    if (out !~ /^[ \t]*\r?$/)
+      out = prefix out
+    if (i < n || trailing_nl)
+      print out
+    else
+      printf "%s", out
+  }
+}
+'
